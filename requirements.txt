@@ -1,0 +1,9 @@
+langchain
+langchain-openai
+langgraph
+python-dotenv
+rapidfuzz
+openpyxl
+fastapi
+uvicorn
+pydantic

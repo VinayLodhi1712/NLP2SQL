@@ -1,0 +1,43 @@
+# Python
+venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.pickle
+*.db
+*.sqlite3
+*.log
+.Python
+env/
+.eggs/
+.pytest_cache/
+.pyre/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
+dist/
+build/
+pip-wheel-metadata/
+*.egg-info/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# VS Code
+.vscode/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Local environment and generated files
+kb.pkl
+text2sql.db
+.env
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.env
