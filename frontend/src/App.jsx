@@ -1,61 +1,71 @@
 import { useState, useEffect } from "react"
-import { Database, Upload, Zap } from "lucide-react"
+import { Database, Upload, Zap, History, ChevronRight } from "lucide-react"
 import QueryInput from "./components/QueryInput"
 import AgentPipeline from "./components/AgentPipeline"
 import ResultsTable from "./components/ResultsTable"
 import FileUpload from "./components/FileUpload"
 import SchemaExplorer from "./components/SchemaExplorer"
 
-export default function App() {
-  const [activeTab, setActiveTab] = useState("main")
-  const [loading, setLoading] = useState(false)
-  const [result, setResult] = useState(null)
-  const [pipelineStatus, setPipelineStatus] = useState(null)
-  const [history, setHistory] = useState([])
-  const [currentQuery, setCurrentQuery] = useState("")
-  const [page, setPage] = useState(1)
-  const [copied, setCopied] = useState(false)
+const API = "http://localhost:8000"
 
-  const [sessionId, setSessionId] = useState(null)
-  const [uploadedFile, setUploadedFile] = useState(null)
-  const [schema, setSchema] = useState(null)
-  const [suggestedQueries, setSuggestedQueries] = useState([])
-  const [uploadLoading, setUploadLoading] = useState(false)
-  const [uploadHistory, setUploadHistory] = useState([])
-  const [currentUploadQuery, setCurrentUploadQuery] = useState("")
-  const [uploadPage, setUploadPage] = useState(1)
-
-  const createSession = async () => {
-    try {
-      const response = await fetch("http://localhost:8000/create-session", {
-        method: "POST",
-      })
-      const data = await response.json()
-      setSessionId(data.session_id)
-      return data.session_id
-    } catch (err) {
-      console.error("Error creating session:", err)
-      return null
-    }
+const ConfidenceBadge = ({ confidence }) => {
+  if (!confidence) return null
+  const map = {
+    high:   "bg-green-900/40 text-green-400 border-green-800",
+    medium: "bg-yellow-900/40 text-yellow-400 border-yellow-800",
+    low:    "bg-red-900/40 text-red-400 border-red-800",
   }
+  return (
+    <span className={`text-xs px-2 py-0.5 rounded-full border font-medium ${map[confidence] ?? map.medium}`}>
+      {confidence.toUpperCase()} confidence
+    </span>
+  )
+}
 
+export default function App() {
+  const [activeTab, setActiveTab]         = useState("main")
+  const [loading, setLoading]             = useState(false)
+  const [result, setResult]               = useState(null)
+  const [pipelineStatus, setPipelineStatus] = useState(null)
+  const [history, setHistory]             = useState([])
+  const [currentQuery, setCurrentQuery]   = useState("")
+  const [page, setPage]                   = useState(1)
+  const [copied, setCopied]               = useState(false)
+
+  // Upload / session state
+  const [sessionId, setSessionId]               = useState(null)
+  const [uploadedFile, setUploadedFile]         = useState(null)
+  const [tableName, setTableName]               = useState(null)
+  const [schema, setSchema]                     = useState(null)
+  const [suggestedQueries, setSuggestedQueries] = useState([])
+  const [uploadLoading, setUploadLoading]       = useState(false)
+  const [uploadHistory, setUploadHistory]       = useState([])
+  const [currentUploadQuery, setCurrentUploadQuery] = useState("")
+  const [uploadPage, setUploadPage]             = useState(1)
+  const [uploadResult, setUploadResult]         = useState(null)
+
+  // Create session on mount
   useEffect(() => {
-    createSession()
+    fetch(`${API}/create-session`, { method: "POST" })
+      .then(r => r.json())
+      .then(d => setSessionId(d.session_id))
+      .catch(console.error)
   }, [])
 
+  // ── Main DB query ──────────────────────────────────────────────────────
   const fetchPage = async (query, pageNum) => {
     setLoading(true)
     try {
-      const response = await fetch("http://localhost:8000/query", {
+      const res = await fetch(`${API}/query`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query, page: pageNum, page_size: 10 }),
+        body: JSON.stringify({ user_query: query, page: pageNum, page_size: 10 }),
       })
-      const data = await response.json()
+      const data = await res.json()
       setResult(data)
       setPipelineStatus(data.success ? "done" : "error")
       return data
-    } catch (err) {
+    } catch {
       setResult({ error: "Could not connect to API", success: false })
       setPipelineStatus("error")
     } finally {
@@ -69,37 +79,37 @@ export default function App() {
     setPipelineStatus("running")
     setResult(null)
     setCopied(false)
-
     const data = await fetchPage(query, 1)
-
     if (data) {
-      setHistory((prev) => [
-        { query, domain: data.domain, success: data.success },
-        ...prev.slice(0, 9),
-      ])
+      setHistory(prev => [{ query, domain: data.domain, success: data.success }, ...prev.slice(0, 9)])
     }
   }
 
-  const handlePageChange = async (newPage) => {
+  const handlePageChange = (newPage) => {
     setPage(newPage)
-    await fetchPage(currentQuery, newPage)
+    fetchPage(currentQuery, newPage)
   }
 
   const handleCopySQL = () => {
-    if (result?.sql_query) {
-      navigator.clipboard.writeText(result.sql_query)
+    const sql = result?.sql_query
+    if (sql) {
+      navigator.clipboard.writeText(sql)
       setCopied(true)
       setTimeout(() => setCopied(false), 2000)
     }
   }
 
+  // ── Upload flow ────────────────────────────────────────────────────────
   const handleFileUpload = async (file) => {
     let sid = sessionId
     if (!sid) {
-      alert("Creating session... please try again after a moment")
-      sid = await createSession()
-      if (!sid) {
-        alert("Unable to create upload session")
+      try {
+        const res = await fetch(`${API}/create-session`, { method: "POST" })
+        const d = await res.json()
+        sid = d.session_id
+        setSessionId(sid)
+      } catch {
+        alert("Unable to create session. Is the backend running?")
         return
       }
     }
@@ -109,135 +119,143 @@ export default function App() {
     formData.append("file", file)
 
     try {
-      const response = await fetch(
-        `http://localhost:8000/upload-file?session_id=${sid}`,
-        {
-          method: "POST",
-          body: formData,
-        }
-      )
-      const data = await response.json()
+      const res = await fetch(`${API}/upload-file?session_id=${sid}`, {
+        method: "POST",
+        body: formData,
+      })
+      const data = await res.json()
 
       if (data.success) {
-        setUploadedFile({
-          name: data.table_name,
-          rowCount: data.row_count,
-          columns: data.columns,
-        })
-        setSchema({
-          columns: data.columns,
-          columnTypes: data.column_types,
-          rowCount: data.row_count,
-        })
-        setSuggestedQueries(data.suggested_queries || [])
+        setUploadedFile({ name: file.name, rowCount: data.row_count ?? "?" })
+        setTableName(data.table_name)
+        setSchema(data.schema)
+        setSuggestedQueries(data.suggested_queries ?? [])
         setUploadHistory([])
+        setUploadResult(null)
       } else {
-        alert("Error uploading file: " + data.error)
+        alert("Upload failed: " + (data.detail || data.error || "Unknown error"))
       }
     } catch (err) {
-      alert("Error uploading file: " + err.message)
+      alert("Upload error: " + err.message)
+    } finally {
+      setUploadLoading(false)
+    }
+  }
+
+  const fetchUploadPage = async (query, pageNum) => {
+    if (!sessionId) return
+    setUploadLoading(true)
+    try {
+      const res = await fetch(`${API}/query-session`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_id: sessionId, user_query: query, page: pageNum, page_size: 10 }),
+      })
+      const data = await res.json()
+      setUploadResult(data)
+      return data
+    } catch (err) {
+      setUploadResult({ error: err.message, success: false })
     } finally {
       setUploadLoading(false)
     }
   }
 
   const handleUploadQuery = async (query) => {
-    if (!sessionId || !uploadedFile) {
-      alert("Please upload a file first")
-      return
-    }
-
+    if (!sessionId || !uploadedFile) { alert("Please upload a file first"); return }
     setCurrentUploadQuery(query)
     setUploadPage(1)
-    setUploadLoading(true)
-
-    try {
-      const response = await fetch("http://localhost:8000/query-upload", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          session_id: sessionId,
-          query,
-          table_name: uploadedFile.name,
-          page: 1,
-          page_size: 10,
-        }),
-      })
-      const data = await response.json()
-      setResult(data)
-
-      if (data.success) {
-        setUploadHistory((prev) => [
-          { query, success: true },
-          ...prev.slice(0, 9),
-        ])
-      }
-    } catch (err) {
-      setResult({ error: err.message, success: false })
-    } finally {
-      setUploadLoading(false)
+    const data = await fetchUploadPage(query, 1)
+    if (data?.success) {
+      setUploadHistory(prev => [{ query, success: true }, ...prev.slice(0, 9)])
     }
   }
 
-  const handleUploadPageChange = async (newPage) => {
+  const handleUploadPageChange = (newPage) => {
     setUploadPage(newPage)
-    try {
-      const response = await fetch("http://localhost:8000/query-upload", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          session_id: sessionId,
-          query: currentUploadQuery,
-          table_name: uploadedFile.name,
-          page: newPage,
-          page_size: 10,
-        }),
-      })
-      const data = await response.json()
-      setResult(data)
-    } catch (err) {
-      console.error("Error:", err)
-    }
+    fetchUploadPage(currentUploadQuery, newPage)
   }
+
+  // ── Helpers ────────────────────────────────────────────────────────────
+  const activeHistory = activeTab === "main" ? history : uploadHistory
+
+  const SQLBlock = ({ sql, onCopy, copied }) => (
+    <div className="bg-gray-900 rounded-xl p-4 border border-gray-800">
+      <div className="flex items-center justify-between mb-2">
+        <p className="text-gray-400 text-xs uppercase tracking-wider">Generated SQL</p>
+        <button
+          onClick={onCopy}
+          className="text-xs px-3 py-1 bg-gray-800 hover:bg-gray-700 rounded-lg transition-all border border-gray-700"
+        >
+          {copied ? "✓ Copied" : "Copy"}
+        </button>
+      </div>
+      <pre className="text-sm text-green-400 overflow-x-auto bg-black/50 rounded-lg p-3 whitespace-pre-wrap break-all">
+        {sql}
+      </pre>
+    </div>
+  )
+
+  const ExplanationBlock = ({ explanation, confidence }) => (
+    explanation ? (
+      <div className="bg-blue-950/30 border border-blue-900/40 rounded-xl p-4 flex items-start gap-3">
+        <span className="text-blue-400 text-lg">💡</span>
+        <div className="flex-1">
+          <div className="flex items-center gap-2 mb-1">
+            <p className="text-blue-300 text-sm font-medium">Plain English</p>
+            <ConfidenceBadge confidence={confidence} />
+          </div>
+          <p className="text-gray-300 text-sm">{explanation}</p>
+        </div>
+      </div>
+    ) : null
+  )
+
+  const ErrorBlock = ({ error }) => (
+    error ? (
+      <div className="bg-red-900/20 border border-red-900/50 rounded-xl p-4">
+        <p className="text-red-400 text-sm">⚠️ {error}</p>
+      </div>
+    ) : null
+  )
 
   return (
     <div className="min-h-screen bg-gray-950 text-white flex">
-      <div className="w-64 bg-gray-900 border-r border-gray-800 p-4 flex flex-col gap-4 shrink-0 h-screen sticky top-0 overflow-y-auto">
+      {/* ── Sidebar ── */}
+      <div className="w-60 bg-gray-900 border-r border-gray-800 p-4 flex flex-col gap-4 shrink-0 h-screen sticky top-0 overflow-y-auto">
         <div className="flex items-center gap-2 px-1 py-2">
-          <div className="bg-blue-600 p-1.5 rounded-lg">
+          <div className="bg-gradient-to-br from-blue-500 to-indigo-600 p-1.5 rounded-lg shadow-lg shadow-blue-900/30">
             <Database className="w-4 h-4 text-white" />
           </div>
           <div>
-            <p className="text-sm font-semibold">NL2SQL</p>
+            <p className="text-sm font-semibold tracking-tight">NL2SQL</p>
             <p className="text-xs text-gray-500">Multi-Agent System</p>
           </div>
         </div>
 
         <div className="border-t border-gray-800" />
 
-        <div>
-          <p className="text-gray-500 text-xs uppercase tracking-wider mb-2">
-            {activeTab === "main" ? "Main Database" : "Upload"} History
-          </p>
-          {(activeTab === "main" ? history : uploadHistory).length === 0 ? (
+        <div className="flex-1">
+          <div className="flex items-center gap-1.5 text-gray-500 text-xs uppercase tracking-wider mb-2">
+            <History className="w-3 h-3" />
+            {activeTab === "main" ? "DB" : "Upload"} History
+          </div>
+          {activeHistory.length === 0 ? (
             <p className="text-gray-600 text-xs px-1">No queries yet</p>
           ) : (
             <div className="space-y-1">
-              {(activeTab === "main" ? history : uploadHistory).map((h, i) => (
+              {activeHistory.map((h, i) => (
                 <div
                   key={i}
-                  onClick={() =>
-                    activeTab === "main"
-                      ? handleQuery(h.query)
-                      : handleUploadQuery(h.query)
-                  }
-                  className="px-2 py-2 rounded-lg bg-gray-800/50 hover:bg-gray-800 cursor-pointer transition-all"
+                  onClick={() => activeTab === "main" ? handleQuery(h.query) : handleUploadQuery(h.query)}
+                  className="px-2 py-2 rounded-lg bg-gray-800/50 hover:bg-gray-800 cursor-pointer transition-all group"
                 >
                   <p className="text-xs text-gray-300 truncate">{h.query}</p>
                   <div className="flex items-center gap-1 mt-0.5">
                     <span className={`text-xs ${h.success ? "text-green-500" : "text-red-500"}`}>
                       {h.success ? "✓" : "✗"}
                     </span>
+                    {h.domain && <span className="text-xs text-gray-600">{h.domain}</span>}
                   </div>
                 </div>
               ))}
@@ -246,139 +264,128 @@ export default function App() {
         </div>
       </div>
 
+      {/* ── Main content ── */}
       <div className="flex-1 flex flex-col min-h-screen">
-        <div className="border-b border-gray-800 px-8 py-4 flex items-center justify-between sticky top-0 bg-gray-950 z-10">
-          <div className="flex items-center gap-8">
+        {/* Header */}
+        <div className="border-b border-gray-800 px-8 py-4 flex items-center justify-between sticky top-0 bg-gray-950/95 backdrop-blur z-10">
+          <div className="flex items-center gap-6">
             <div>
               <h1 className="text-lg font-semibold">Query Interface</h1>
               <p className="text-gray-500 text-xs">Ask questions in plain English — AI converts to SQL</p>
             </div>
-
-            <div className="flex gap-2 ml-4">
+            <div className="flex gap-2">
               <button
-                onClick={() => setActiveTab("main")}
-                className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${
-                  activeTab === "main"
-                    ? "bg-blue-600 text-white"
-                    : "bg-gray-800 text-gray-400 hover:text-white"
+                onClick={() => { setActiveTab("main"); setResult(null) }}
+                className={`px-4 py-2 rounded-lg text-sm font-medium transition-all flex items-center gap-1.5 ${
+                  activeTab === "main" ? "bg-blue-600 text-white shadow-lg shadow-blue-900/30" : "bg-gray-800 text-gray-400 hover:text-white"
                 }`}
               >
-                <Database className="w-4 h-4 inline mr-2" />
-                Main Database
+                <Database className="w-3.5 h-3.5" /> Main DB
               </button>
               <button
-                onClick={() => setActiveTab("upload")}
-                className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${
-                  activeTab === "upload"
-                    ? "bg-blue-600 text-white"
-                    : "bg-gray-800 text-gray-400 hover:text-white"
+                onClick={() => { setActiveTab("upload"); setResult(null) }}
+                className={`px-4 py-2 rounded-lg text-sm font-medium transition-all flex items-center gap-1.5 ${
+                  activeTab === "upload" ? "bg-blue-600 text-white shadow-lg shadow-blue-900/30" : "bg-gray-800 text-gray-400 hover:text-white"
                 }`}
               >
-                <Upload className="w-4 h-4 inline mr-2" />
-                Upload Excel
+                <Upload className="w-3.5 h-3.5" /> Upload DB
               </button>
             </div>
           </div>
-          <div className="flex items-center gap-1.5 text-xs text-green-400 bg-green-900/20 px-3 py-1.5 rounded-full border border-green-900">
-            <Zap className="w-3 h-3" />
-            API Connected
+          <div className="flex items-center gap-1.5 text-xs text-green-400 bg-green-900/20 px-3 py-1.5 rounded-full border border-green-900/50">
+            <Zap className="w-3 h-3" /> API Connected
           </div>
         </div>
 
-        <div className="flex-1 p-8 space-y-6 overflow-y-auto">
-          {activeTab === "main" ? (
+        {/* Body */}
+        <div className="flex-1 p-8 space-y-5 overflow-y-auto">
+          {/* ── Main DB Tab ── */}
+          {activeTab === "main" && (
             <>
               <QueryInput onSubmit={handleQuery} loading={loading} />
+
               {pipelineStatus && (
                 <AgentPipeline
                   status={pipelineStatus}
-                  completedAgents={result?.completed_agents || []}
-                  failedAgent={result?.failed_agent || null}
+                  retryCount={result?.retry_count ?? 0}
+                  completedAgents={result?.completed_agents ?? []}
+                  failedAgent={result?.failed_agent}
+                  error={result?.error}
                 />
               )}
+
               {result && (
                 <div className="space-y-4">
-                  <div className="grid grid-cols-2 gap-4">
-                    <div className="bg-gray-900 rounded-lg p-4 border border-gray-800">
+                  {/* Stats row */}
+                  <div className="grid grid-cols-3 gap-3">
+                    <div className="bg-gray-900 rounded-xl p-3 border border-gray-800">
                       <p className="text-gray-500 text-xs uppercase tracking-wider mb-1">Domain</p>
-                      <p className="text-lg font-semibold">{result.domain?.toUpperCase()}</p>
+                      <p className="font-semibold text-sm">{result.domain?.toUpperCase() ?? "—"}</p>
                     </div>
-                    <div className="bg-gray-900 rounded-lg p-4 border border-gray-800">
+                    <div className="bg-gray-900 rounded-xl p-3 border border-gray-800">
                       <p className="text-gray-500 text-xs uppercase tracking-wider mb-1">Status</p>
-                      <p className="text-lg font-semibold">{result.success ? "✅ Success" : "❌ Failed"}</p>
+                      <p className="font-semibold text-sm">{result.success ? "✅ Success" : "❌ Failed"}</p>
+                    </div>
+                    <div className="bg-gray-900 rounded-xl p-3 border border-gray-800">
+                      <p className="text-gray-500 text-xs uppercase tracking-wider mb-1">Rows</p>
+                      <p className="font-semibold text-sm">{result.total_rows ?? 0}</p>
                     </div>
                   </div>
-                  {result.sql_query && (
-                    <div className="bg-gray-900 rounded-lg p-4 border border-gray-800">
-                      <div className="flex items-center justify-between mb-2">
-                        <p className="text-gray-500 text-xs uppercase tracking-wider">Generated SQL</p>
-                        <button
-                          onClick={handleCopySQL}
-                          className="text-xs px-2 py-1 bg-gray-800 hover:bg-gray-700 rounded"
-                        >
-                          {copied ? "Copied!" : "Copy"}
-                        </button>
-                      </div>
-                      <code className="text-sm text-green-400 block overflow-x-auto p-2 bg-black rounded">
-                        {result.sql_query}
-                      </code>
-                    </div>
-                  )}
-                  {result.success && result.rows && result.rows.length > 0 && (
+
+                  <ExplanationBlock explanation={result.explanation} confidence={result.confidence} />
+                  {result.sql_query && <SQLBlock sql={result.sql_query} onCopy={handleCopySQL} copied={copied} />}
+                  {result.success && result.rows?.length > 0 && (
                     <ResultsTable
                       columns={result.columns}
                       rows={result.rows}
                       totalRows={result.total_rows}
-                      currentPage={page}
+                      page={page}
                       pageSize={result.page_size}
                       totalPages={result.total_pages}
                       onPageChange={handlePageChange}
                     />
                   )}
-                  {result.error && (
-                    <div className="bg-red-900/20 border border-red-900 rounded-lg p-4">
-                      <p className="text-red-400 text-sm">{result.error}</p>
-                    </div>
-                  )}
+                  <ErrorBlock error={result.error} />
                 </div>
               )}
             </>
-          ) : (
+          )}
+
+          {/* ── Upload Tab ── */}
+          {activeTab === "upload" && (
             <>
               {!uploadedFile ? (
                 <FileUpload onFileSelect={handleFileUpload} loading={uploadLoading} />
               ) : (
                 <>
-                  <div className="bg-blue-900/20 border border-blue-900 rounded-lg p-4">
+                  {/* File info banner */}
+                  <div className="bg-blue-950/30 border border-blue-900/40 rounded-xl p-4 flex items-center justify-between">
                     <p className="text-blue-300 text-sm">
-                      📄 Loaded: <strong>{uploadedFile.name}</strong> ({uploadedFile.rowCount} rows)
+                      📂 Loaded: <strong>{uploadedFile.name}</strong>
+                      {uploadedFile.rowCount !== "?" && ` (${uploadedFile.rowCount} rows)`}
                     </p>
                     <button
-                      onClick={() => {
-                        setUploadedFile(null)
-                        setSchema(null)
-                        setSuggestedQueries([])
-                        setResult(null)
-                      }}
-                      className="text-xs mt-2 px-2 py-1 bg-blue-800 hover:bg-blue-700 rounded"
+                      onClick={() => { setUploadedFile(null); setTableName(null); setSchema(null); setSuggestedQueries([]); setUploadResult(null) }}
+                      className="text-xs px-3 py-1 bg-blue-900/40 hover:bg-blue-900/70 rounded-lg border border-blue-800 transition-all"
                     >
-                      Upload Different File
+                      Change File
                     </button>
                   </div>
 
                   <SchemaExplorer schema={schema} />
 
                   {suggestedQueries.length > 0 && (
-                    <div className="bg-gray-900 rounded-lg p-4 border border-gray-800">
-                      <p className="text-gray-500 text-xs uppercase tracking-wider mb-3">Suggested Queries</p>
+                    <div className="bg-gray-900 rounded-xl p-4 border border-gray-800">
+                      <p className="text-gray-400 text-xs uppercase tracking-wider mb-3">Suggested Queries</p>
                       <div className="space-y-2">
-                        {suggestedQueries.map((query, i) => (
+                        {suggestedQueries.map((q, i) => (
                           <button
                             key={i}
-                            onClick={() => handleUploadQuery(query)}
-                            className="w-full text-left px-3 py-2 bg-gray-800 hover:bg-gray-700 rounded text-sm text-gray-300 transition-all"
+                            onClick={() => handleUploadQuery(q)}
+                            className="w-full text-left px-3 py-2 bg-gray-800 hover:bg-gray-700 rounded-lg text-sm text-gray-300 transition-all flex items-center gap-2 group"
                           >
-                            {query}
+                            <ChevronRight className="w-3.5 h-3.5 text-gray-600 group-hover:text-blue-400 transition-colors shrink-0" />
+                            {q}
                           </button>
                         ))}
                       </div>
@@ -389,958 +396,39 @@ export default function App() {
                     onSubmit={handleUploadQuery}
                     loading={uploadLoading}
                     placeholder="Ask questions about your uploaded data..."
+                    showExamples={false}
                   />
 
-                  {result && (
+                  {uploadResult && (
                     <div className="space-y-4">
-                      {result.sql_query && (
-                        <div className="bg-gray-900 rounded-lg p-4 border border-gray-800">
-                          <p className="text-gray-500 text-xs uppercase tracking-wider mb-2">Generated SQL</p>
-                          <code className="text-sm text-green-400 block overflow-x-auto p-2 bg-black rounded">
-                            {result.sql_query}
-                          </code>
+                      <div className="grid grid-cols-3 gap-3">
+                        <div className="bg-gray-900 rounded-xl p-3 border border-gray-800">
+                          <p className="text-gray-500 text-xs uppercase tracking-wider mb-1">Status</p>
+                          <p className="font-semibold text-sm">{uploadResult.success ? "✅ Success" : "❌ Failed"}</p>
                         </div>
-                      )}
-
-                      {result.success && result.rows && result.rows.length > 0 && (
+                        <div className="bg-gray-900 rounded-xl p-3 border border-gray-800">
+                          <p className="text-gray-500 text-xs uppercase tracking-wider mb-1">Rows</p>
+                          <p className="font-semibold text-sm">{uploadResult.total_rows ?? 0}</p>
+                        </div>
+                        <div className="bg-gray-900 rounded-xl p-3 border border-gray-800">
+                          <p className="text-gray-500 text-xs uppercase tracking-wider mb-1">Retries</p>
+                          <p className="font-semibold text-sm">{uploadResult.retry_count ?? 0}</p>
+                        </div>
+                      </div>
+                      <ExplanationBlock explanation={uploadResult.explanation} confidence={uploadResult.confidence} />
+                      {uploadResult.sql_query && <SQLBlock sql={uploadResult.sql_query} onCopy={() => { navigator.clipboard.writeText(uploadResult.sql_query) }} copied={false} />}
+                      {uploadResult.success && uploadResult.rows?.length > 0 && (
                         <ResultsTable
-                          columns={result.columns}
-                          rows={result.rows}
-                          totalRows={result.total_rows}
-                          currentPage={uploadPage}
-                          pageSize={result.page_size}
-                          totalPages={result.total_pages}
+                          columns={uploadResult.columns}
+                          rows={uploadResult.rows}
+                          totalRows={uploadResult.total_rows}
+                          page={uploadPage}
+                          pageSize={uploadResult.page_size}
+                          totalPages={uploadResult.total_pages}
                           onPageChange={handleUploadPageChange}
                         />
                       )}
-
-                      {result.error && (
-                        <div className="bg-red-900/20 border border-red-900 rounded-lg p-4">
-                          <p className="text-red-400 text-sm">{result.error}</p>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </>
-              )}
-            </>
-          )}
-        </div>
-      </div>
-    </div>
-  )
-}
-import { useState, useEffect } from "react"
-import { Database, Upload, Zap } from "lucide-react"
-import QueryInput from "./components/QueryInput"
-import AgentPipeline from "./components/AgentPipeline"
-import ResultsTable from "./components/ResultsTable"
-import FileUpload from "./components/FileUpload"
-import SchemaExplorer from "./components/SchemaExplorer"
-
-export default function App() {
-  const [activeTab, setActiveTab] = useState("main")
-  const [loading, setLoading] = useState(false)
-  const [result, setResult] = useState(null)
-  const [pipelineStatus, setPipelineStatus] = useState(null)
-  const [history, setHistory] = useState([])
-  const [currentQuery, setCurrentQuery] = useState("")
-  const [page, setPage] = useState(1)
-  const [copied, setCopied] = useState(false)
-
-  const [sessionId, setSessionId] = useState(null)
-  const [uploadedFile, setUploadedFile] = useState(null)
-  const [schema, setSchema] = useState(null)
-  const [suggestedQueries, setSuggestedQueries] = useState([])
-  const [uploadLoading, setUploadLoading] = useState(false)
-  const [uploadHistory, setUploadHistory] = useState([])
-  const [currentUploadQuery, setCurrentUploadQuery] = useState("")
-  const [uploadPage, setUploadPage] = useState(1)
-
-  const createSession = async () => {
-    try {
-      const response = await fetch("http://localhost:8000/create-session", {
-        method: "POST",
-      })
-      const data = await response.json()
-      setSessionId(data.session_id)
-      return data.session_id
-    } catch (err) {
-      console.error("Error creating session:", err)
-      return null
-    }
-  }
-
-  useEffect(() => {
-    createSession()
-  }, [])
-
-  const fetchPage = async (query, pageNum) => {
-    setLoading(true)
-    try {
-      const response = await fetch("http://localhost:8000/query", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query, page: pageNum, page_size: 10 }),
-      })
-      const data = await response.json()
-      setResult(data)
-      setPipelineStatus(data.success ? "done" : "error")
-      return data
-    } catch (err) {
-      setResult({ error: "Could not connect to API", success: false })
-      setPipelineStatus("error")
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  const handleQuery = async (query) => {
-    setCurrentQuery(query)
-    setPage(1)
-    setPipelineStatus("running")
-    setResult(null)
-    setCopied(false)
-
-    const data = await fetchPage(query, 1)
-
-    if (data) {
-      setHistory((prev) => [
-        { query, domain: data.domain, success: data.success },
-        ...prev.slice(0, 9),
-      ])
-    }
-  }
-
-  const handlePageChange = async (newPage) => {
-    setPage(newPage)
-    await fetchPage(currentQuery, newPage)
-  }
-
-  const handleCopySQL = () => {
-    if (result?.sql_query) {
-      navigator.clipboard.writeText(result.sql_query)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 2000)
-    }
-  }
-
-  const handleFileUpload = async (file) => {
-    let sid = sessionId
-    if (!sid) {
-      alert("Creating session... please try again after a moment")
-      sid = await createSession()
-      if (!sid) {
-        alert("Unable to create upload session")
-        return
-      }
-    }
-
-    setUploadLoading(true)
-    const formData = new FormData()
-    formData.append("file", file)
-
-    try {
-      const response = await fetch(
-        `http://localhost:8000/upload-file?session_id=${sid}`,
-        {
-          method: "POST",
-          body: formData,
-        }
-      )
-      const data = await response.json()
-
-      if (data.success) {
-        setUploadedFile({
-          name: data.table_name,
-          rowCount: data.row_count,
-          columns: data.columns,
-        })
-        setSchema({
-          columns: data.columns,
-          columnTypes: data.column_types,
-          rowCount: data.row_count,
-        })
-        setSuggestedQueries(data.suggested_queries || [])
-        setUploadHistory([])
-      } else {
-        alert("Error uploading file: " + data.error)
-      }
-    } catch (err) {
-      alert("Error uploading file: " + err.message)
-    } finally {
-      setUploadLoading(false)
-    }
-  }
-
-  const handleUploadQuery = async (query) => {
-    if (!sessionId || !uploadedFile) {
-      alert("Please upload a file first")
-      return
-    }
-
-    setCurrentUploadQuery(query)
-    setUploadPage(1)
-    setUploadLoading(true)
-
-    try {
-      const response = await fetch("http://localhost:8000/query-upload", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          session_id: sessionId,
-          query,
-          table_name: uploadedFile.name,
-          page: 1,
-          page_size: 10,
-        }),
-      })
-      const data = await response.json()
-      setResult(data)
-
-      if (data.success) {
-        setUploadHistory((prev) => [
-          { query, success: true },
-          ...prev.slice(0, 9),
-        ])
-      }
-    } catch (err) {
-      setResult({ error: err.message, success: false })
-    } finally {
-      setUploadLoading(false)
-    }
-  }
-
-  const handleUploadPageChange = async (newPage) => {
-    setUploadPage(newPage)
-    try {
-      const response = await fetch("http://localhost:8000/query-upload", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          session_id: sessionId,
-          query: currentUploadQuery,
-          table_name: uploadedFile.name,
-          page: newPage,
-          page_size: 10,
-        }),
-      })
-      const data = await response.json()
-      setResult(data)
-    } catch (err) {
-      console.error("Error:", err)
-    }
-  }
-
-  return (
-    <div className="min-h-screen bg-gray-950 text-white flex">
-      {/* Sidebar */}
-      <div className="w-64 bg-gray-900 border-r border-gray-800 p-4 flex flex-col gap-4 shrink-0 h-screen sticky top-0 overflow-y-auto">
-        <div className="flex items-center gap-2 px-1 py-2">
-          <div className="bg-blue-600 p-1.5 rounded-lg">
-            <Database className="w-4 h-4 text-white" />
-          </div>
-          <div>
-            <p className="text-sm font-semibold">NL2SQL</p>
-            <p className="text-xs text-gray-500">Multi-Agent System</p>
-          </div>
-        </div>
-
-        <div className="border-t border-gray-800" />
-
-        <div>
-          <p className="text-gray-500 text-xs uppercase tracking-wider mb-2">
-            {activeTab === "main" ? "Main Database" : "Upload"} History
-          </p>
-          {(activeTab === "main" ? history : uploadHistory).length === 0 ? (
-            <p className="text-gray-600 text-xs px-1">No queries yet</p>
-          ) : (
-            <div className="space-y-1">
-              {(activeTab === "main" ? history : uploadHistory).map((h, i) => (
-                <div
-                  key={i}
-                  onClick={() =>
-                    activeTab === "main"
-                      ? handleQuery(h.query)
-                      : handleUploadQuery(h.query)
-                  }
-                  className="px-2 py-2 rounded-lg bg-gray-800/50 hover:bg-gray-800 cursor-pointer transition-all"
-                >
-                  <p className="text-xs text-gray-300 truncate">{h.query}</p>
-                  <div className="flex items-center gap-1 mt-0.5">
-                    <span className={`text-xs ${h.success ? "text-green-500" : "text-red-500"}`}>
-                      {h.success ? "✓" : "✗"}
-                    </span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Main content */}
-      <div className="flex-1 flex flex-col min-h-screen">
-        <div className="border-b border-gray-800 px-8 py-4 flex items-center justify-between sticky top-0 bg-gray-950 z-10">
-          <div className="flex items-center gap-8">
-            <div>
-              <h1 className="text-lg font-semibold">Query Interface</h1>
-              <p className="text-gray-500 text-xs">
-                Ask questions in plain English — AI converts to SQL
-              </p>
-            </div>
-
-            <div className="flex gap-2 ml-4">
-              <button
-                onClick={() => setActiveTab("main")}
-                className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${
-                  activeTab === "main"
-                    ? "bg-blue-600 text-white"
-                    : "bg-gray-800 text-gray-400 hover:text-white"
-                }`}
-              >
-                <Database className="w-4 h-4 inline mr-2" />
-                Main Database
-              </button>
-              <button
-                onClick={() => setActiveTab("upload")}
-                className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${
-                  activeTab === "upload"
-                    ? "bg-blue-600 text-white"
-                    : "bg-gray-800 text-gray-400 hover:text-white"
-                }`}
-              >
-                <Upload className="w-4 h-4 inline mr-2" />
-                Upload Excel
-              </button>
-            </div>
-          </div>
-          <div className="flex items-center gap-1.5 text-xs text-green-400 bg-green-900/20 px-3 py-1.5 rounded-full border border-green-900">
-            <Zap className="w-3 h-3" />
-            API Connected
-          </div>
-        </div>
-
-        <div className="flex-1 p-8 space-y-6 overflow-y-auto">
-          {activeTab === "main" ? (
-            <>
-              <QueryInput onSubmit={handleQuery} loading={loading} />
-
-              {pipelineStatus && (
-                <AgentPipeline
-                  status={pipelineStatus}
-                  completedAgents={result?.completed_agents || []}
-                  failedAgent={result?.failed_agent || null}
-                />
-              )}
-
-              {result && (
-                <div className="space-y-4">
-                  <div className="grid grid-cols-2 gap-4">
-                    <div className="bg-gray-900 rounded-lg p-4 border border-gray-800">
-                      <p className="text-gray-500 text-xs uppercase tracking-wider mb-1">
-                        Domain
-                      </p>
-                      <p className="text-lg font-semibold">{result.domain?.toUpperCase()}</p>
-                    </div>
-                    <div className="bg-gray-900 rounded-lg p-4 border border-gray-800">
-                      <p className="text-gray-500 text-xs uppercase tracking-wider mb-1">
-                        Status
-                      </p>
-                      <p className="text-lg font-semibold">
-                        {result.success ? "✅ Success" : "❌ Failed"}
-                      </p>
-                    </div>
-                  </div>
-
-                  {result.sql_query && (
-                    <div className="bg-gray-900 rounded-lg p-4 border border-gray-800">
-                      <div className="flex items-center justify-between mb-2">
-                        <p className="text-gray-500 text-xs uppercase tracking-wider">
-                          Generated SQL
-                        </p>
-                        <button
-                          onClick={handleCopySQL}
-                          className="text-xs px-2 py-1 bg-gray-800 hover:bg-gray-700 rounded"
-                        >
-                          {copied ? "Copied!" : "Copy"}
-                        </button>
-                      </div>
-                      <code className="text-sm text-green-400 block overflow-x-auto p-2 bg-black rounded">
-                        {result.sql_query}
-                      </code>
-                    </div>
-                  )}
-
-                  {result.success && result.rows && result.rows.length > 0 && (
-                    <ResultsTable
-                      columns={result.columns}
-                      rows={result.rows}
-                      totalRows={result.total_rows}
-                      currentPage={page}
-                      pageSize={result.page_size}
-                      totalPages={result.total_pages}
-                      onPageChange={handlePageChange}
-                    />
-                  )}
-
-                  {result.error && (
-                    <div className="bg-red-900/20 border border-red-900 rounded-lg p-4">
-                      <p className="text-red-400 text-sm">{result.error}</p>
-                    </div>
-                  )}
-                </div>
-              )}
-            </>
-          ) : (
-            <>
-              {!uploadedFile ? (
-                <FileUpload onFileSelect={handleFileUpload} loading={uploadLoading} />
-              ) : (
-                <>
-                  <div className="bg-blue-900/20 border border-blue-900 rounded-lg p-4">
-                    <p className="text-blue-300 text-sm">
-                      📄 Loaded: <strong>{uploadedFile.name}</strong> ({uploadedFile.rowCount} rows)
-                    </p>
-                    <button
-                      onClick={() => {
-                        setUploadedFile(null)
-                        setSchema(null)
-                        setSuggestedQueries([])
-                        setResult(null)
-                      }}
-                      className="text-xs mt-2 px-2 py-1 bg-blue-800 hover:bg-blue-700 rounded"
-                    >
-                      Upload Different File
-                    </button>
-                  </div>
-
-                  <SchemaExplorer schema={schema} />
-
-                  {suggestedQueries.length > 0 && (
-                    <div className="bg-gray-900 rounded-lg p-4 border border-gray-800">
-                      <p className="text-gray-500 text-xs uppercase tracking-wider mb-3">
-                        Suggested Queries
-                      </p>
-                      <div className="space-y-2">
-                        {suggestedQueries.map((query, i) => (
-                          <button
-                            key={i}
-                            onClick={() => handleUploadQuery(query)}
-                            className="w-full text-left px-3 py-2 bg-gray-800 hover:bg-gray-700 rounded text-sm text-gray-300 transition-all"
-                          >
-                            {query}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  <QueryInput
-                    onSubmit={handleUploadQuery}
-                    loading={uploadLoading}
-                    placeholder="Ask questions about your uploaded data..."
-                  />
-
-                  {result && (
-                    <div className="space-y-4">
-                      {result.sql_query && (
-                        <div className="bg-gray-900 rounded-lg p-4 border border-gray-800">
-                          <p className="text-gray-500 text-xs uppercase tracking-wider mb-2">
-                            Generated SQL
-                          </p>
-                          <code className="text-sm text-green-400 block overflow-x-auto p-2 bg-black rounded">
-                            {result.sql_query}
-                          </code>
-                        </div>
-                      )}
-
-                      {result.success && result.rows && result.rows.length > 0 && (
-                        <ResultsTable
-                          columns={result.columns}
-                          rows={result.rows}
-                          totalRows={result.total_rows}
-                          currentPage={uploadPage}
-                          pageSize={result.page_size}
-                          totalPages={result.total_pages}
-                          onPageChange={handleUploadPageChange}
-                        />
-                      )}
-
-                      {result.error && (
-                        <div className="bg-red-900/20 border border-red-900 rounded-lg p-4">
-                          <p className="text-red-400 text-sm">{result.error}</p>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </>
-              )}
-            </>
-          )}
-        </div>
-      </div>
-    </div>
-  )
-}
-import { useState, useEffect } from "react"
-import { Database, Upload, Zap } from "lucide-react"
-import QueryInput from "./components/QueryInput"
-import AgentPipeline from "./components/AgentPipeline"
-import ResultsTable from "./components/ResultsTable"
-import FileUpload from "./components/FileUpload"
-import SchemaExplorer from "./components/SchemaExplorer"
-
-export default function App() {
-  const [activeTab, setActiveTab] = useState("main") // "main" or "upload"
-  
-  // Main database state
-  const [loading, setLoading] = useState(false)
-  const [result, setResult] = useState(null)
-  const [pipelineStatus, setPipelineStatus] = useState(null)
-  const [history, setHistory] = useState([])
-  const [currentQuery, setCurrentQuery] = useState("")
-  const [page, setPage] = useState(1)
-  const [copied, setCopied] = useState(false)
-
-  // Upload database state
-  const [sessionId, setSessionId] = useState(null)
-  const [uploadedFile, setUploadedFile] = useState(null)
-  const [schema, setSchema] = useState(null)
-  const [suggestedQueries, setSuggestedQueries] = useState([])
-  const [uploadLoading, setUploadLoading] = useState(false)
-  const [uploadHistory, setUploadHistory] = useState([])
-  const [currentUploadQuery, setCurrentUploadQuery] = useState("")
-  const [uploadPage, setUploadPage] = useState(1)
-
-  // Create session on mount
-  const createSession = async () => {
-    try {
-      const response = await fetch("http://localhost:8000/create-session", {
-        method: "POST",
-      })
-      const data = await response.json()
-      setSessionId(data.session_id)
-      return data.session_id
-    } catch (err) {
-      console.error("Error creating session:", err)
-      return null
-    }
-  }
-
-  useEffect(() => {
-    createSession()
-  }, [])
-
-  // MAIN DATABASE HANDLERS
-  const fetchPage = async (query, pageNum) => {
-    setLoading(true)
-    try {
-      const response = await fetch("http://localhost:8000/query", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query, page: pageNum, page_size: 10 }),
-      })
-      const data = await response.json()
-      setResult(data)
-      setPipelineStatus(data.success ? "done" : "error")
-      return data
-    } catch (err) {
-      setResult({ error: "Could not connect to API", success: false })
-      setPipelineStatus("error")
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  const handleQuery = async (query) => {
-    setCurrentQuery(query)
-    setPage(1)
-    setPipelineStatus("running")
-    setResult(null)
-    setCopied(false)
-
-    const data = await fetchPage(query, 1)
-
-    if (data) {
-      setHistory((prev) => [
-        { query, domain: data.domain, success: data.success },
-        ...prev.slice(0, 9),
-      ])
-    }
-  }
-
-  const handlePageChange = async (newPage) => {
-    setPage(newPage)
-    await fetchPage(currentQuery, newPage)
-  }
-
-  const handleCopySQL = () => {
-    if (result?.sql_query) {
-      navigator.clipboard.writeText(result.sql_query)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 2000)
-    }
-  }
-
-  // UPLOAD DATABASE HANDLERS
-  const handleFileUpload = async (file) => {
-    let sid = sessionId
-    if (!sid) {
-      alert("Creating session... please try again after a moment")
-      sid = await createSession()
-      if (!sid) {
-        alert("Unable to create upload session")
-        return
-      }
-    }
-
-    setUploadLoading(true)
-    const formData = new FormData()
-    formData.append("file", file)
-
-    try {
-      const response = await fetch(
-        `http://localhost:8000/upload-file?session_id=${sid}`,
-        {
-          method: "POST",
-          body: formData,
-        }
-      )
-      const data = await response.json()
-
-      if (data.success) {
-        setUploadedFile({
-          name: data.table_name,
-          rowCount: data.row_count,
-          columns: data.columns,
-        })
-        setSchema({
-          columns: data.columns,
-          columnTypes: data.column_types,
-          rowCount: data.row_count,
-        })
-        setSuggestedQueries(data.suggested_queries || [])
-        setUploadHistory([])
-      } else {
-        alert("Error uploading file: " + data.error)
-      }
-    } catch (err) {
-      alert("Error uploading file: " + err.message)
-    } finally {
-      setUploadLoading(false)
-    }
-  }
-
-  const handleUploadQuery = async (query) => {
-    if (!sessionId || !uploadedFile) {
-      alert("Please upload a file first")
-      return
-    }
-
-    setCurrentUploadQuery(query)
-    setUploadPage(1)
-    setUploadLoading(true)
-
-    try {
-      const response = await fetch("http://localhost:8000/query-upload", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          session_id: sessionId,
-          query,
-          table_name: uploadedFile.name,
-          page: 1,
-          page_size: 10,
-        }),
-      })
-      const data = await response.json()
-      setResult(data)
-
-      if (data.success) {
-        setUploadHistory((prev) => [
-          { query, success: true },
-          ...prev.slice(0, 9),
-        ])
-      }
-    } catch (err) {
-      setResult({ error: err.message, success: false })
-    } finally {
-      setUploadLoading(false)
-    }
-  }
-
-  const handleUploadPageChange = async (newPage) => {
-    setUploadPage(newPage)
-    // Similar to handlePageChange but for uploaded data
-    try {
-      const response = await fetch("http://localhost:8000/query-upload", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          session_id: sessionId,
-          query: currentUploadQuery,
-          table_name: uploadedFile.name,
-          page: newPage,
-          page_size: 10,
-        }),
-      })
-      const data = await response.json()
-      setResult(data)
-    } catch (err) {
-      console.error("Error:", err)
-    }
-  }
-
-  return (
-    <div className="min-h-screen bg-gray-950 text-white flex">
-      {/* Sidebar */}
-      <div className="w-64 bg-gray-900 border-r border-gray-800 p-4 flex flex-col gap-4 shrink-0 h-screen sticky top-0 overflow-y-auto">
-        {/* Logo */}
-        <div className="flex items-center gap-2 px-1 py-2">
-          <div className="bg-blue-600 p-1.5 rounded-lg">
-            <Database className="w-4 h-4 text-white" />
-          </div>
-          <div>
-            <p className="text-sm font-semibold">NL2SQL</p>
-            <p className="text-xs text-gray-500">Multi-Agent System</p>
-          </div>
-        </div>
-
-        <div className="border-t border-gray-800" />
-
-        {/* Query History */}
-        <div>
-          <p className="text-gray-500 text-xs uppercase tracking-wider mb-2">
-            {activeTab === "main" ? "Main Database" : "Upload"} History
-          </p>
-          {(activeTab === "main" ? history : uploadHistory).length === 0 ? (
-            <p className="text-gray-600 text-xs px-1">No queries yet</p>
-          ) : (
-            <div className="space-y-1">
-              {(activeTab === "main" ? history : uploadHistory).map((h, i) => (
-                <div
-                  key={i}
-                  onClick={() =>
-                    activeTab === "main"
-                      ? handleQuery(h.query)
-                      : handleUploadQuery(h.query)
-                  }
-                  className="px-2 py-2 rounded-lg bg-gray-800/50 hover:bg-gray-800 cursor-pointer transition-all"
-                >
-                  <p className="text-xs text-gray-300 truncate">{h.query}</p>
-                  <div className="flex items-center gap-1 mt-0.5">
-                    <span className={`text-xs ${h.success ? "text-green-500" : "text-red-500"}`}>
-                      {h.success ? "✓" : "✗"}
-                    </span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Main content */}
-      <div className="flex-1 flex flex-col min-h-screen">
-        {/* Header with Tabs */}
-        <div className="border-b border-gray-800 px-8 py-4 flex items-center justify-between sticky top-0 bg-gray-950 z-10">
-          <div className="flex items-center gap-8">
-            <div>
-              <h1 className="text-lg font-semibold">Query Interface</h1>
-              <p className="text-gray-500 text-xs">
-                Ask questions in plain English — AI converts to SQL
-              </p>
-            </div>
-            
-            {/* Tabs */}
-            <div className="flex gap-2 ml-4">
-              <button
-                onClick={() => setActiveTab("main")}
-                className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${
-                  activeTab === "main"
-                    ? "bg-blue-600 text-white"
-                    : "bg-gray-800 text-gray-400 hover:text-white"
-                }`}
-              >
-                <Database className="w-4 h-4 inline mr-2" />
-                Main Database
-              </button>
-              <button
-                onClick={() => setActiveTab("upload")}
-                className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${
-                  activeTab === "upload"
-                    ? "bg-blue-600 text-white"
-                    : "bg-gray-800 text-gray-400 hover:text-white"
-                }`}
-              >
-                <Upload className="w-4 h-4 inline mr-2" />
-                Upload Excel
-              </button>
-            </div>
-          </div>
-          <div className="flex items-center gap-1.5 text-xs text-green-400 bg-green-900/20 px-3 py-1.5 rounded-full border border-green-900">
-            <Zap className="w-3 h-3" />
-            API Connected
-          </div>
-        </div>
-
-        {/* Content */}
-        <div className="flex-1 p-8 space-y-6 overflow-y-auto">
-          {activeTab === "main" ? (
-            // MAIN DATABASE TAB
-            <>
-              <QueryInput onSubmit={handleQuery} loading={loading} />
-
-              {pipelineStatus && (
-                <AgentPipeline
-                  status={pipelineStatus}
-                  completedAgents={result?.completed_agents || []}
-                  failedAgent={result?.failed_agent || null}
-                />
-              )}
-
-              {result && (
-                <div className="space-y-4">
-                  <div className="grid grid-cols-2 gap-4">
-                    <div className="bg-gray-900 rounded-lg p-4 border border-gray-800">
-                      <p className="text-gray-500 text-xs uppercase tracking-wider mb-1">
-                        Domain
-                      </p>
-                      <p className="text-lg font-semibold">{result.domain?.toUpperCase()}</p>
-                    </div>
-                    <div className="bg-gray-900 rounded-lg p-4 border border-gray-800">
-                      <p className="text-gray-500 text-xs uppercase tracking-wider mb-1">
-                        Status
-                      </p>
-                      <p className="text-lg font-semibold">
-                        {result.success ? "✅ Success" : "❌ Failed"}
-                      </p>
-                    </div>
-                  </div>
-
-                  {result.sql_query && (
-                    <div className="bg-gray-900 rounded-lg p-4 border border-gray-800">
-                      <div className="flex items-center justify-between mb-2">
-                        <p className="text-gray-500 text-xs uppercase tracking-wider">
-                          Generated SQL
-                        </p>
-                        <button
-                          onClick={handleCopySQL}
-                          className="text-xs px-2 py-1 bg-gray-800 hover:bg-gray-700 rounded"
-                        >
-                          {copied ? "Copied!" : "Copy"}
-                        </button>
-                      </div>
-                      <code className="text-sm text-green-400 block overflow-x-auto p-2 bg-black rounded">
-                        {result.sql_query}
-                      </code>
-                    </div>
-                  )}
-
-                  {result.success && result.rows && result.rows.length > 0 && (
-                    <>
-                      <ResultsTable
-                        columns={result.columns}
-                        rows={result.rows}
-                        totalRows={result.total_rows}
-                        currentPage={page}
-                        pageSize={result.page_size}
-                        totalPages={result.total_pages}
-                        onPageChange={handlePageChange}
-                      />
-                    </>
-                  )}
-
-                  {result.error && (
-                    <div className="bg-red-900/20 border border-red-900 rounded-lg p-4">
-                      <p className="text-red-400 text-sm">{result.error}</p>
-                    </div>
-                  )}
-                </div>
-              )}
-            </>
-          ) : (
-            // UPLOAD EXCEL TAB
-            <>
-              {!uploadedFile ? (
-                <FileUpload onFileSelect={handleFileUpload} loading={uploadLoading} />
-              ) : (
-                <>
-                  <div className="bg-blue-900/20 border border-blue-900 rounded-lg p-4">
-                    <p className="text-blue-300 text-sm">
-                      📄 Loaded: <strong>{uploadedFile.name}</strong> ({uploadedFile.rowCount} rows)
-                    </p>
-                    <button
-                      onClick={() => {
-                        setUploadedFile(null)
-                        setSchema(null)
-                        setSuggestedQueries([])
-                        setResult(null)
-                      }}
-                      className="text-xs mt-2 px-2 py-1 bg-blue-800 hover:bg-blue-700 rounded"
-                    >
-                      Upload Different File
-                    </button>
-                  </div>
-
-                  <SchemaExplorer schema={schema} />
-
-                  {suggestedQueries.length > 0 && (
-                    <div className="bg-gray-900 rounded-lg p-4 border border-gray-800">
-                      <p className="text-gray-500 text-xs uppercase tracking-wider mb-3">
-                        Suggested Queries
-                      </p>
-                      <div className="space-y-2">
-                        {suggestedQueries.map((query, i) => (
-                          <button
-                            key={i}
-                            onClick={() => handleUploadQuery(query)}
-                            className="w-full text-left px-3 py-2 bg-gray-800 hover:bg-gray-700 rounded text-sm text-gray-300 transition-all"
-                          >
-                            {query}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  <QueryInput
-                    onSubmit={handleUploadQuery}
-                    loading={uploadLoading}
-                    placeholder="Ask questions about your uploaded data..."
-                  />
-
-                  {result && (
-                    <div className="space-y-4">
-                      {result.sql_query && (
-                        <div className="bg-gray-900 rounded-lg p-4 border border-gray-800">
-                          <p className="text-gray-500 text-xs uppercase tracking-wider mb-2">
-                            Generated SQL
-                          </p>
-                          <code className="text-sm text-green-400 block overflow-x-auto p-2 bg-black rounded">
-                            {result.sql_query}
-                          </code>
-                        </div>
-                      )}
-
-                      {result.success && result.rows && result.rows.length > 0 && (
-                        <ResultsTable
-                          columns={result.columns}
-                          rows={result.rows}
-                          totalRows={result.total_rows}
-                          currentPage={uploadPage}
-                          pageSize={result.page_size}
-                          totalPages={result.total_pages}
-                          onPageChange={handleUploadPageChange}
-                        />
-                      )}
-
-                      {result.error && (
-                        <div className="bg-red-900/20 border border-red-900 rounded-lg p-4">
-                          <p className="text-red-400 text-sm">{result.error}</p>
-                        </div>
-                      )}
+                      <ErrorBlock error={uploadResult.error} />
                     </div>
                   )}
                 </>

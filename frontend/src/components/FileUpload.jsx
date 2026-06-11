@@ -1,88 +1,92 @@
-import { Upload, File } from "lucide-react"
 import { useState, useRef } from "react"
+import { Upload, AlertCircle, Loader2 } from "lucide-react"
+
+const ACCEPTED = ".csv,.xlsx,.xls"
+const ACCEPTED_LABEL = "CSV or XLSX"
 
 export default function FileUpload({ onFileSelect, loading }) {
-  const [dragActive, setDragActive] = useState(false)
-  const fileInputRef = useRef(null)
+  const [dragOver, setDragOver] = useState(false)
+  const [fileError, setFileError] = useState("")
+  const inputRef = useRef()
 
-  const handleDrag = (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    if (e.type === "dragenter" || e.type === "dragover") {
-      setDragActive(true)
-    } else if (e.type === "dragleave") {
-      setDragActive(false)
+  const validate = (file) => {
+    const ext = file.name.split(".").pop().toLowerCase()
+    if (!["csv", "xlsx", "xls"].includes(ext)) {
+      setFileError(`Unsupported file type ".${ext}". Use ${ACCEPTED_LABEL}.`)
+      return false
     }
+    setFileError("")
+    return true
   }
 
-  const handleDrop = (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    setDragActive(false)
-
-    const files = e.dataTransfer.files
-    if (files && files[0]) {
-      const file = files[0]
-      if (file.name.endsWith(".csv") || file.name.endsWith(".xlsx") || file.name.endsWith(".xls")) {
-        onFileSelect(file)
-      } else {
-        alert("Please upload a CSV or Excel file")
-      }
-    }
+  const handleFile = (file) => {
+    if (file && validate(file)) onFileSelect(file)
   }
 
-  const handleFileInput = (e) => {
-    if (e.target.files && e.target.files[0]) {
-      onFileSelect(e.target.files[0])
-    }
+  const onDrop = (e) => {
+    e.preventDefault()
+    setDragOver(false)
+    const file = e.dataTransfer.files[0]
+    if (file) handleFile(file)
   }
 
   return (
-    <div
-      onDragEnter={handleDrag}
-      onDragLeave={handleDrag}
-      onDragOver={handleDrag}
-      onDrop={handleDrop}
-      className={`border-2 border-dashed rounded-lg p-12 text-center transition-all ${
-        dragActive
-          ? "border-blue-500 bg-blue-900/10"
-          : "border-gray-700 hover:border-gray-600"
-      }`}
-    >
-      <div className="flex flex-col items-center gap-4">
-        <div className="bg-gray-800 p-4 rounded-lg">
-          <Upload className="w-8 h-8 text-blue-400" />
-        </div>
-
-        <div>
-          <h3 className="text-lg font-semibold mb-1">Upload Excel or CSV File</h3>
-          <p className="text-gray-400 text-sm">
-            Drag and drop your file here, or click to browse
-          </p>
-        </div>
-
+    <div className="space-y-4">
+      <div
+        onDragOver={(e) => { e.preventDefault(); setDragOver(true) }}
+        onDragLeave={() => setDragOver(false)}
+        onDrop={onDrop}
+        onClick={() => !loading && inputRef.current?.click()}
+        className={`border-2 border-dashed rounded-3xl p-12 text-center cursor-pointer transition-all ${
+          dragOver
+            ? "border-blue-500 bg-blue-900/10"
+            : "border-slate-800 bg-slate-950/70"
+        } ${loading ? "opacity-60 cursor-not-allowed" : ""}`}
+      >
         <input
-          ref={fileInputRef}
+          ref={inputRef}
           type="file"
-          accept=".csv,.xlsx,.xls"
-          onChange={handleFileInput}
-          disabled={loading}
+          accept={ACCEPTED}
           className="hidden"
-          id="file-input"
+          onChange={(e) => handleFile(e.target.files[0])}
         />
+        {loading ? (
+          <div className="flex flex-col items-center gap-3">
+            <Loader2 className="w-8 h-8 text-blue-400 animate-spin" />
+            <p className="text-slate-300 text-sm">Processing your file...</p>
+          </div>
+        ) : (
+          <div className="flex flex-col items-center gap-3">
+            <div className="bg-slate-900 p-4 rounded-full">
+              <Upload className="w-7 h-7 text-slate-300" />
+            </div>
+            <div>
+              <p className="text-slate-100 font-medium">Drop your file here or click to browse</p>
+              <p className="text-slate-500 text-sm mt-1">Supports {ACCEPTED_LABEL} files</p>
+            </div>
+          </div>
+        )}
+      </div>
 
-        <button
-          type="button"
-          onClick={() => fileInputRef.current?.click()}
-          disabled={loading}
-          className="px-6 py-2 bg-blue-600 hover:bg-blue-700 rounded-lg font-medium transition-all disabled:opacity-50"
-        >
-          {loading ? "Uploading..." : "Select File"}
-        </button>
+      {fileError && (
+        <div className="flex items-center gap-2 rounded-3xl border border-rose-800 bg-rose-950/30 px-4 py-3 text-rose-200">
+          <AlertCircle className="w-4 h-4" />
+          <p className="text-sm">{fileError}</p>
+        </div>
+      )}
 
-        <p className="text-gray-500 text-xs mt-4">
-          Supported formats: CSV, XLSX, XLS (max 50MB)
-        </p>
+      <div className="grid grid-cols-3 gap-3 text-center">
+        {[
+          { icon: "📄", label: "CSV / XLSX", desc: "Tabular data" },
+          { icon: "📦", label: "Upload only", desc: "Quick schema load" },
+          { icon: "⚡", label: "Instant queries", desc: "Generated suggestions" },
+        ].map(({ icon, label, desc }) => (
+          <div key={label} className="rounded-3xl border border-slate-800 bg-slate-900/70 p-3">
+            <div className="text-2xl mb-1">{icon}</div>
+            <p className="text-slate-300 text-xs font-semibold">{label}</p>
+            <p className="text-slate-500 text-[11px] mt-1">{desc}</p>
+          </div>
+        ))}
       </div>
     </div>
   )

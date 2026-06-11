@@ -1,9 +1,22 @@
-langchain
-langchain-openai
-langgraph
-python-dotenv
-rapidfuzz
-openpyxl
-fastapi
-uvicorn
-pydantic
+# Core LLM / Agent orchestration
+langchain>=0.3.0
+langchain-groq>=0.2.0
+langchain-core>=0.3.0
+langgraph>=0.2.0
+
+# Environment
+python-dotenv>=1.0.0
+
+# Entity resolution
+rapidfuzz>=3.0.0
+
+# Data handling
+pandas>=2.0.0
+openpyxl>=3.1.0       # Excel support
+sqlalchemy>=2.0.0     # Schema reflection (future)
+
+# API
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+pydantic>=2.0.0
+python-multipart>=0.0.9  # Required for FastAPI file uploads

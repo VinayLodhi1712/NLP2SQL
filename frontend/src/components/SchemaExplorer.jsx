@@ -1,48 +1,40 @@
-import { ChevronDown } from "lucide-react"
 import { useState } from "react"
+import { ChevronDown, ChevronRight, Table2 } from "lucide-react"
 
 export default function SchemaExplorer({ schema }) {
-  const [expanded, setExpanded] = useState(true)
+  const [open, setOpen] = useState(false)
 
   if (!schema) return null
 
-  const getTypeColor = (type) => {
-    if (type.includes("int")) return "text-blue-400"
-    if (type.includes("float")) return "text-purple-400"
-    if (type.includes("object") || type.includes("string")) return "text-green-400"
-    if (type.includes("date") || type.includes("time")) return "text-orange-400"
-    return "text-gray-400"
-  }
+  const columns = schema.columns || []
+  const rowCount = schema.row_count
 
   return (
-    <div className="bg-gray-900 rounded-lg border border-gray-800 overflow-hidden">
-      <button
-        onClick={() => setExpanded(!expanded)}
-        className="w-full px-4 py-3 flex items-center justify-between hover:bg-gray-800 transition-all"
-      >
-        <div className="flex items-center gap-2">
-          <h3 className="text-lg font-semibold">Database Schema</h3>
-          <span className="text-xs text-gray-500">
-            {schema.columns.length} columns • {schema.rowCount} rows
-          </span>
+    <div className="rounded-3xl border border-slate-800 bg-slate-950/60 p-5">
+      <div className="flex items-center gap-2 mb-4">
+        <Table2 className="w-4 h-4 text-slate-400" />
+        <div>
+          <p className="text-xs uppercase tracking-[0.2em] text-slate-500">Schema Explorer</p>
+          <p className="text-sm text-slate-400">{columns.length} columns{rowCount ? ` · ${rowCount.toLocaleString()} rows` : ""}</p>
         </div>
-        <ChevronDown
-          className={`w-5 h-5 transition-transform ${expanded ? "rotate-180" : ""}`}
-        />
+      </div>
+
+      <button
+        onClick={() => setOpen((prev) => !prev)}
+        className="w-full flex items-center justify-between rounded-3xl border border-slate-800 bg-slate-900/70 px-4 py-3 text-left text-sm text-slate-200 hover:border-blue-500 transition-all"
+      >
+        <span>{open ? "Hide" : "Show"} column list</span>
+        {open ? <ChevronDown className="w-4 h-4 text-slate-400" /> : <ChevronRight className="w-4 h-4 text-slate-400" />}
       </button>
 
-      {expanded && (
-        <div className="border-t border-gray-800 p-4">
-          <div className="space-y-2">
-            {schema.columns.map((col) => (
-              <div key={col} className="flex items-center justify-between p-2 bg-gray-800/50 rounded">
-                <span className="text-sm font-medium text-gray-200">{col}</span>
-                <span className={`text-xs ${getTypeColor(schema.columnTypes[col] || "")}`}>
-                  {schema.columnTypes[col] || "unknown"}
-                </span>
-              </div>
-            ))}
-          </div>
+      {open && (
+        <div className="mt-4 space-y-2">
+          {columns.map((col) => (
+            <div key={col} className="rounded-2xl border border-slate-800 bg-slate-900/70 px-4 py-3 text-sm text-slate-300 flex items-center justify-between gap-3">
+              <span className="font-medium">{col}</span>
+              <span className="text-xs text-slate-500">{schema.column_types?.[col] ?? "unknown"}</span>
+            </div>
+          ))}
         </div>
       )}
     </div>

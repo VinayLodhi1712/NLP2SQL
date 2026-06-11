@@ -3,11 +3,19 @@ import pickle
 from dotenv import load_dotenv
 from langchain_groq import ChatGroq
 from langchain_core.prompts import ChatPromptTemplate
+from kb_builder import build_schema_context_from_kb, get_table_relationships, load_default_kb
 
 load_dotenv()
 
-with open("kb.pkl", "rb") as f:
-    kb = pickle.load(f)
+_default_kb = None
+
+def _get_kb(state):
+    global _default_kb
+    if state.get("session_kb"):
+        return state["session_kb"]
+    if _default_kb is None:
+        _default_kb = load_default_kb("kb.pkl")
+    return _default_kb
 
 llm = ChatGroq(
     model="llama-3.1-8b-instant",
@@ -15,59 +23,31 @@ llm = ChatGroq(
     temperature=0
 )
 
-def build_schema_context(domain: str) -> str:
-    # Map domain to relevant tables
-    domain_tables = {
-        "customers": ["customers", "orders", "order_payments"],
-        "orders": ["orders", "order_items", "order_payments", "order_reviews"],
-        "products": ["products", "order_items", "sellers", "category_translation"],
-    }
-
-    relevant_tables = domain_tables.get(domain, list(kb.keys()))
-    
-    context = ""
-    for table in relevant_tables:
-        if table in kb:
-            cols = kb[table]["columns"]
-            samples = kb[table]["samples"]
-            context += f"\nTable: {table}\n"
-            context += f"Columns: {', '.join(cols)}\n"
-            context += f"Sample rows: {samples[:2]}\n"
-    
-    return context
-
-prompt = ChatPromptTemplate.from_template("""
-You are an expert SQL generator for a SQLite e-commerce database.
+# Prompt handles both normal generation and retry-with-error-context
+_prompt = ChatPromptTemplate.from_template("""
+You are an expert SQL generator for a SQLite database.
 
 Database schema:
 {schema}
 
 Table relationships:
-- customers → orders: customers.customer_id = orders.customer_id
-- orders → order_items: orders.order_id = order_items.order_id
-- orders → order_payments: orders.order_id = order_payments.order_id
-- orders → order_reviews: orders.order_id = order_reviews.order_id
-- order_items → products: order_items.product_id = products.product_id
-- order_items → sellers: order_items.seller_id = sellers.seller_id
+{relationships}
 
 Critical rules:
-- customer_id only exists in customers and orders tables, NOT in order_items
-- For revenue or payment amounts always use order_payments.payment_value
-- Never use order_items.price for order totals, only for product level pricing
-- Always use these aliases: customers AS c, orders AS o, order_payments AS op, order_items AS oi, products AS p, sellers AS s
-- Never use T1 T2 T3 style aliases
-- products table has only one category column: product_category_name which stores PORTUGUESE names like 'eletronicos'
-- products table does NOT have product_category_name_english column
-- CORRECT example: WHERE p.product_category_name = 'eletronicos'
-- NEVER join category_translation for filtering or counting
-- Only use category_translation when user explicitly asks for English category names
-- customer_state uses 2 letter codes like SP, RJ, MG
-- Always add LIMIT 100 if query has no limit
 - Generate only a single valid SQLite query
 - No explanations, no markdown, no backticks
 - Just raw SQL ending with semicolon
-- review_score is in order_reviews table NOT orders table
-- For average review score: JOIN order_reviews AS orv ON o.order_id = orv.order_id, then use AVG(orv.review_score)
+- Always add LIMIT 100 if query has no explicit limit
+- Use table aliases (e.g. customers AS c, orders AS o)
+- Never use T1 T2 T3 style aliases
+- For the e-commerce DB specifically:
+  * customer_id only exists in customers and orders tables, NOT in order_items
+  * For revenue use order_payments.payment_value
+  * products.product_category_name stores Portuguese names
+  * customer_state uses 2-letter codes like SP, RJ, MG
+  * review_score is in order_reviews table NOT orders table
+
+{retry_context}
 
 User question: {query}
 
@@ -75,28 +55,41 @@ SQL:
 """)
 
 def clean_sql(sql: str) -> str:
-    # Remove markdown backticks
     sql = sql.replace("```sql", "").replace("```", "").strip()
-    # Remove any text after the first semicolon
     if ";" in sql:
         sql = sql.split(";")[0].strip() + ";"
-    # Remove any trailing text after semicolon
-    sql = sql.strip()
-    return sql
+    return sql.strip()
 
 def generate_sql(state):
+    kb = _get_kb(state)
     query = state["user_query"]
-    domain = state["domain"]
+    domain = state.get("domain")
 
-    schema_context = build_schema_context(domain)
+    schema_context = build_schema_context_from_kb(kb, domain)
+    relationships = get_table_relationships(kb)
 
-    chain = prompt | llm
+    # If this is a retry, inject the previous error as context
+    retry_count = state.get("retry_count", 0)
+    retry_error = state.get("retry_error")
+
+    retry_context = ""
+    if retry_count > 0 and retry_error:
+        retry_context = (
+            f"IMPORTANT: Your previous SQL attempt failed with this error:\n"
+            f"  {retry_error}\n"
+            f"Fix the issue and generate a corrected query."
+        )
+
+    chain = _prompt | llm
     response = chain.invoke({
         "query": query,
-        "schema": schema_context
+        "schema": schema_context,
+        "relationships": relationships,
+        "retry_context": retry_context,
     })
 
     sql = clean_sql(response.content.strip())
-    print(f"⚙️ Generated SQL: {sql}")
+    print(f"⚙️  Generated SQL (attempt {retry_count + 1}): {sql}")
 
-    return {**state, "sql_query": sql}
+    # Clear error and retry_error on new generation attempt
+    return {**state, "sql_query": sql, "error": None, "retry_error": None}
