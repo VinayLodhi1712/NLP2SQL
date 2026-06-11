@@ -8,6 +8,7 @@ Supports:
   - LLM-powered suggested queries
 """
 import os
+import re
 import uuid
 import shutil
 import sqlite3
@@ -64,6 +65,42 @@ def ingest_sqlite(session_id: str, sqlite_path: str, source_filename: str):
     session["schema"] = _build_schema_summary(kb)
 
 
+def _safe_sql_name(value: str, prefix: str = "col") -> str:
+    value = str(value or "").strip().lower()
+    value = re.sub(r"[^a-z0-9_]+", "_", value)
+    value = re.sub(r"__+", "_", value)
+    value = value.strip("_")
+    if not value:
+        value = prefix
+    if re.match(r"^[0-9]", value):
+        value = f"{prefix}_{value}"
+    return value
+
+
+def _normalize_dataframe_columns(df: pd.DataFrame) -> pd.DataFrame:
+    columns = []
+    seen = {}
+
+    for idx, col in enumerate(df.columns):
+        raw_name = str(col or "")
+        if raw_name.lower().startswith("unnamed") or not raw_name.strip():
+            safe_name = f"column_{idx + 1}"
+        else:
+            safe_name = _safe_sql_name(raw_name, prefix=f"column_{idx + 1}")
+        if not safe_name:
+            safe_name = f"column_{idx + 1}"
+        if safe_name in seen:
+            seen[safe_name] += 1
+            safe_name = f"{safe_name}_{seen[safe_name]}"
+        else:
+            seen[safe_name] = 1
+        columns.append(safe_name)
+
+    df = df.copy()
+    df.columns = columns
+    return df
+
+
 def ingest_dataframe(session_id: str, table_name: str, df: pd.DataFrame, source_filename: str):
     """
     Accept a Pandas DataFrame (from CSV/XLSX), write it to a temp SQLite file,
@@ -71,6 +108,11 @@ def ingest_dataframe(session_id: str, table_name: str, df: pd.DataFrame, source_
     """
     _ensure_session(session_id)
     session = _sessions[session_id]
+
+    if df.empty or df.columns.size == 0:
+        raise ValueError("Uploaded file must contain at least one column and one row.")
+
+    df = _normalize_dataframe_columns(df)
 
     # Create or reuse a temp SQLite file for this session
     if not session["db_path"]:
@@ -80,14 +122,12 @@ def ingest_dataframe(session_id: str, table_name: str, df: pd.DataFrame, source_
     else:
         db_path = session["db_path"]
 
-    # Write DataFrame into the SQLite file
     conn = sqlite3.connect(db_path)
     df.to_sql(table_name, conn, index=False, if_exists="replace")
     conn.close()
 
     session["source_file"] = source_filename
 
-    # Rebuild kb from the (potentially multi-table) SQLite file
     kb = build_kb_from_sqlite(db_path)
     session["kb"] = kb
     session["schema"] = _build_schema_summary(kb)

@@ -37,6 +37,11 @@ npm run build
 npm run preview
 ```
 
+Environment configuration
+- Copy `frontend/.env.example` to `frontend/.env`.
+- Set `VITE_API_URL` to your backend host if not using `http://localhost:8000`.
+- For the backend, set `GROQ_API_KEY` if you want LLM-generated suggested queries.
+
 Repository layout
 - `api.py` — FastAPI endpoints and upload/session handling
 - `graph.py` — State graph setup for the agent pipeline

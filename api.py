@@ -262,6 +262,8 @@ async def upload_file(session_id: str = Query(...), file: UploadFile = File(...)
 
     except HTTPException:
         raise
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Upload failed: {str(e)}")
 

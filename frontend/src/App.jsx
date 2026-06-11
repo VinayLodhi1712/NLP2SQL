@@ -6,7 +6,24 @@ import ResultsTable from "./components/ResultsTable"
 import FileUpload from "./components/FileUpload"
 import SchemaExplorer from "./components/SchemaExplorer"
 
-const API = "http://localhost:8000"
+const API = import.meta.env.VITE_API_URL || "http://localhost:8000"
+
+const parseApiError = (data) => {
+  if (!data) return "Unknown API error"
+  if (typeof data === "string") return data
+  if (data.error) return data.error
+  if (typeof data.detail === "string") return data.detail
+  if (Array.isArray(data.detail)) {
+    return data.detail
+      .map((item) => {
+        if (typeof item === "string") return item
+        if (item?.msg) return item.msg
+        return JSON.stringify(item)
+      })
+      .join("; ")
+  }
+  return JSON.stringify(data)
+}
 
 const ConfidenceBadge = ({ confidence }) => {
   if (!confidence) return null
@@ -62,12 +79,20 @@ export default function App() {
         body: JSON.stringify({ user_query: query, page: pageNum, page_size: 10 }),
       })
       const data = await res.json()
-      setResult(data)
-      setPipelineStatus(data.success ? "done" : "error")
-      return data
+      const errorMessage = !res.ok || !data.success ? parseApiError(data) : data.error
+      const payload = {
+        ...data,
+        success: Boolean(data.success),
+        error: errorMessage,
+      }
+      setResult(payload)
+      setPipelineStatus(payload.success ? "done" : "error")
+      return payload
     } catch {
-      setResult({ error: "Could not connect to API", success: false })
+      const payload = { error: "Could not connect to API", success: false }
+      setResult(payload)
       setPipelineStatus("error")
+      return payload
     } finally {
       setLoading(false)
     }
@@ -124,8 +149,9 @@ export default function App() {
         body: formData,
       })
       const data = await res.json()
+      const errorMessage = !res.ok || !data.success ? parseApiError(data) : null
 
-      if (data.success) {
+      if (res.ok && data.success) {
         setUploadedFile({ name: file.name, rowCount: data.row_count ?? "?" })
         setTableName(data.table_name)
         setSchema(data.schema)
@@ -133,7 +159,8 @@ export default function App() {
         setUploadHistory([])
         setUploadResult(null)
       } else {
-        alert("Upload failed: " + (data.detail || data.error || "Unknown error"))
+        setUploadResult({ success: false, error: errorMessage, ...data })
+        alert("Upload failed: " + errorMessage)
       }
     } catch (err) {
       alert("Upload error: " + err.message)
@@ -152,8 +179,14 @@ export default function App() {
         body: JSON.stringify({ session_id: sessionId, user_query: query, page: pageNum, page_size: 10 }),
       })
       const data = await res.json()
-      setUploadResult(data)
-      return data
+      const errorMessage = !res.ok || !data.success ? parseApiError(data) : data.error
+      const payload = {
+        ...data,
+        success: Boolean(data.success),
+        error: errorMessage,
+      }
+      setUploadResult(payload)
+      return payload
     } catch (err) {
       setUploadResult({ error: err.message, success: false })
     } finally {
