@@ -22,6 +22,22 @@ build/
 pip-wheel-metadata/
 *.egg-info/
 
+# Raw data CSVs (not needed in deployment — DB is downloaded at runtime)
+data/
+.Python
+env/
+.eggs/
+.pytest_cache/
+.pyre/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
+dist/
+build/
+pip-wheel-metadata/
+*.egg-info/
+
 # Jupyter
 .ipynb_checkpoints/
 
