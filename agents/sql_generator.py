@@ -1,11 +1,9 @@
-import os
-import pickle
-from dotenv import load_dotenv
-from langchain_groq import ChatGroq
+import logging
 from langchain_core.prompts import ChatPromptTemplate
 from kb_builder import build_schema_context_from_kb, get_table_relationships, load_default_kb
+from shared_llm import get_llm
 
-load_dotenv()
+logger = logging.getLogger(__name__)
 
 _default_kb = None
 
@@ -16,12 +14,6 @@ def _get_kb(state):
     if _default_kb is None:
         _default_kb = load_default_kb("kb.pkl")
     return _default_kb
-
-llm = ChatGroq(
-    model="llama-3.1-8b-instant",
-    api_key=os.getenv("GROQ_API_KEY"),
-    temperature=0
-)
 
 # Prompt handles both normal generation and retry-with-error-context
 _prompt = ChatPromptTemplate.from_template("""
@@ -80,7 +72,7 @@ def generate_sql(state):
             f"Fix the issue and generate a corrected query."
         )
 
-    chain = _prompt | llm
+    chain = _prompt | get_llm()
     response = chain.invoke({
         "query": query,
         "schema": schema_context,
@@ -89,7 +81,7 @@ def generate_sql(state):
     })
 
     sql = clean_sql(response.content.strip())
-    print(f"⚙️  Generated SQL (attempt {retry_count + 1}): {sql}")
+    logger.info("Generated SQL (attempt %d): %s", retry_count + 1, sql)
 
     # Clear error and retry_error on new generation attempt
     return {**state, "sql_query": sql, "error": None, "retry_error": None}

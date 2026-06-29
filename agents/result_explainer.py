@@ -1,19 +1,8 @@
-"""
-result_explainer.py — new agent that adds plain-English explanation
-and confidence score to the final result.
-"""
-import os
-from dotenv import load_dotenv
-from langchain_groq import ChatGroq
+import logging
 from langchain_core.prompts import ChatPromptTemplate
+from shared_llm import get_llm
 
-load_dotenv()
-
-llm = ChatGroq(
-    model="llama-3.1-8b-instant",
-    api_key=os.getenv("GROQ_API_KEY"),
-    temperature=0
-)
+logger = logging.getLogger(__name__)
 
 _explain_prompt = ChatPromptTemplate.from_template("""
 You are a helpful data assistant. Given a user's question and the SQL query that answers it,
@@ -50,7 +39,7 @@ def explain_result(state):
         }
 
     try:
-        chain = _explain_prompt | llm
+        chain = _explain_prompt | get_llm()
         response = chain.invoke({
             "query": query,
             "sql": sql,
@@ -58,7 +47,7 @@ def explain_result(state):
         })
 
         output = response.content.strip()
-        print(f"💬 Explanation output:\n{output}")
+        logger.info("[explainer] output: %s", output)
 
         # Parse the structured response
         explanation = "Unable to generate explanation."
@@ -76,5 +65,5 @@ def explain_result(state):
         return {**state, "explanation": explanation, "confidence": confidence}
 
     except Exception as e:
-        print(f"⚠️ Explainer failed: {e}")
+        logger.warning("[explainer] failed: %s", e)
         return {**state, "explanation": None, "confidence": "medium"}

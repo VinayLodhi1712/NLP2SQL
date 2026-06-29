@@ -48,6 +48,28 @@ def session_exists(session_id: str) -> bool:
     return session_id in _sessions
 
 
+def cleanup_session(session_id: str):
+    """
+    Delete a session and clean up its temp SQLite file from disk.
+    Called by DELETE /session/{session_id} endpoint.
+    """
+    session = _sessions.pop(session_id, None)
+    if not session:
+        return
+    db_path = session.get("db_path")
+    if db_path and os.path.exists(db_path):
+        try:
+            os.remove(db_path)
+            # Also remove the temp dir if it's empty
+            parent = os.path.dirname(db_path)
+            if os.path.isdir(parent) and not os.listdir(parent):
+                os.rmdir(parent)
+        except Exception as e:
+            import logging
+            logging.getLogger(__name__).warning("Could not delete temp file %s: %s", db_path, e)
+
+
+
 # ── File ingestion ─────────────────────────────────────────────────────────
 
 def ingest_sqlite(session_id: str, sqlite_path: str, source_filename: str):

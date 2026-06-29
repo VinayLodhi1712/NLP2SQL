@@ -1,13 +1,12 @@
-import os
-import pickle
-from dotenv import load_dotenv
-from langchain_groq import ChatGroq
+import logging
 from langchain_core.prompts import ChatPromptTemplate
 from kb_builder import load_default_kb
+from shared_llm import get_llm
 
-load_dotenv()
+logger = logging.getLogger(__name__)
 
 _default_kb = None
+
 
 def _get_kb(state):
     global _default_kb
@@ -16,12 +15,6 @@ def _get_kb(state):
     if _default_kb is None:
         _default_kb = load_default_kb("kb.pkl")
     return _default_kb
-
-llm = ChatGroq(
-    model="llama-3.1-8b-instant",
-    api_key=os.getenv("GROQ_API_KEY"),
-    temperature=0
-)
 
 def _get_full_schema(kb) -> str:
     schema = ""
@@ -55,12 +48,12 @@ def validate_sql(state):
     sql = state["sql_query"]
     schema = _get_full_schema(kb)
 
-    chain = _prompt | llm
+    chain = _prompt | get_llm()
     response = chain.invoke({"sql": sql, "schema": schema})
 
     fixed_sql = response.content.strip()
     # Strip any accidental markdown
     fixed_sql = fixed_sql.replace("```sql", "").replace("```", "").strip()
 
-    print(f"🔍 Validated SQL: {fixed_sql}")
+    logger.info("[validator] Validated SQL: %s", fixed_sql)
     return {**state, "sql_query": fixed_sql}

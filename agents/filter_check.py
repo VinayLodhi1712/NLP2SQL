@@ -1,15 +1,8 @@
-import os
-from dotenv import load_dotenv
-from langchain_groq import ChatGroq
+import logging
 from langchain_core.prompts import ChatPromptTemplate
+from shared_llm import get_llm
 
-load_dotenv()
-
-llm = ChatGroq(
-    model="llama-3.1-8b-instant",
-    api_key=os.getenv("GROQ_API_KEY"),
-    temperature=0
-)
+logger = logging.getLogger(__name__)
 
 prompt = ChatPromptTemplate.from_template("""
 You are a query analyzer for an e-commerce database.
@@ -32,11 +25,11 @@ SUGGESTION: a more specific version of the query if vague, else 'None'
 def check_filters(state):
     query = state["user_query"]
 
-    chain = prompt | llm
+    chain = prompt | get_llm()
     response = chain.invoke({"query": query})
     output = response.content.strip()
 
-    print(f"🔍 Filter Check:\n{output}\n")
+    logger.info("[filter_check] output: %s", output)
 
     # Parse response
     lines = output.split("\n")
@@ -51,9 +44,8 @@ def check_filters(state):
             raw = line.replace("SUGGESTION:", "").strip()
             suggestion = raw.split(" or ")[0].strip().strip("'\"")
 
-    # If vague, replace query with suggestion automatically
     if is_vague and suggestion:
-        print(f"⚠️  Vague query detected! Using: {suggestion}")
+        logger.info("[filter_check] Vague query detected, using: %s", suggestion)
         return {**state, "user_query": suggestion}
 
     return state

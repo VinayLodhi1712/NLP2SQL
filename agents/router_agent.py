@@ -1,14 +1,13 @@
-import os
-import pickle
-from dotenv import load_dotenv
-from langchain_groq import ChatGroq
+import logging
 from langchain_core.prompts import ChatPromptTemplate
-from kb_builder import build_schema_context_from_kb, load_default_kb
+from kb_builder import load_default_kb
+from shared_llm import get_llm
 
-load_dotenv()
+logger = logging.getLogger(__name__)
 
 # Default KB for e-commerce DB (used when no session_kb is provided)
 _default_kb = None
+
 
 def _get_kb(state):
     """Return session KB if present, else fall back to default static KB."""
@@ -18,12 +17,6 @@ def _get_kb(state):
     if _default_kb is None:
         _default_kb = load_default_kb("kb.pkl")
     return _default_kb
-
-llm = ChatGroq(
-    model="llama-3.1-8b-instant",
-    api_key=os.getenv("GROQ_API_KEY"),
-    temperature=0
-)
 
 # Router uses table names from KB to give the LLM accurate context
 _router_prompt = ChatPromptTemplate.from_template("""
@@ -48,10 +41,10 @@ def route_query(state):
         cols = info["columns"][:8]  # first 8 columns to keep prompt short
         table_summary += f"- {table}: {', '.join(cols)}\n"
 
-    chain = _router_prompt | llm
+    chain = _router_prompt | get_llm()
     response = chain.invoke({"query": query, "table_summary": table_summary})
 
     domain = response.content.strip().lower().split()[0]  # take first word only
-    print(f"[router] Routed to domain: {domain}")
+    logger.info("[router] Routed to domain: %s", domain)
 
     return {**state, "domain": domain}
