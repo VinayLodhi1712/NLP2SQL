@@ -1,7 +1,10 @@
 import sqlite3
 import re
+import logging
 from rapidfuzz import process, fuzz
 from kb_builder import load_default_kb
+
+logger = logging.getLogger(__name__)
 
 _default_kb = None
 
@@ -70,7 +73,7 @@ def fuzzy_fix_sql(state):
                     continue  # exact match, no fix needed
                 best = find_best_match(match, values)
                 if best and best != match:
-                    print(f"🔀 Fuzzy fixed: '{match}' → '{best}' (table={table}, col={col})")
+                    logger.info("[fuzzy] Fixed '%s' -> '%s' (table=%s, col=%s)", match, best, table, col)
                     sql = sql.replace(f"'{match}'", f"'{best}'", 1)
                     # Update our list so we don't double-fix
                     quoted_strings = re.findall(r"'([^']*)'", sql)

@@ -1,4 +1,14 @@
-NL2SQL — Natural Language to SQL (Multi-Agent)
+---
+title: Text2SQL — Multi-Agent NL to SQL
+emoji: 🗄️
+colorFrom: blue
+colorTo: purple
+sdk: docker
+pinned: false
+app_port: 7860
+---
+
+# NL2SQL — Natural Language to SQL (Multi-Agent)
 
 Lightweight NL2SQL assistant that converts plain-English questions into validated SQLite SQL and executes them against a sample e‑commerce dataset or user-uploaded CSV/XLSX files.
 

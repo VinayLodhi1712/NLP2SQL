@@ -1,0 +1,51 @@
+# render.yaml — One-click deploy for Render.com
+# Docs: https://render.com/docs/blueprint-spec
+#
+# This deploys:
+#   1. text2sql-api    → FastAPI backend (Web Service, free tier)
+#   2. text2sql-ui     → React/Vite frontend (Static Site, free)
+#
+# After connecting your GitHub repo on render.com, click "New Blueprint"
+# and point it to this file. Then set the secret env vars manually in the dashboard.
+
+services:
+  # ── Backend (FastAPI) ─────────────────────────────────────────────────────
+  - type: web
+    name: text2sql-api
+    runtime: docker          # uses your Dockerfile
+    dockerfilePath: ./Dockerfile
+    plan: free
+
+    # Override the CMD to use $PORT (Render injects this automatically)
+    dockerCommand: uvicorn api:app --host 0.0.0.0 --port $PORT --workers 1
+
+    healthCheckPath: /health
+
+    envVars:
+      # ⚠️  Set GROQ_API_KEY manually in the Render dashboard (don't hardcode it)
+      - key: GROQ_API_KEY
+        sync: false          # tells Render: "user will fill this in"
+
+      # Direct download URLs for the large binary assets
+      # Upload text2sql.db and kb.pkl to a public HF Dataset repo, then paste the URLs
+      - key: DB_DOWNLOAD_URL
+        sync: false
+      - key: KB_DOWNLOAD_URL
+        sync: false
+
+      # Set this to your Vercel frontend URL after deploying the frontend
+      - key: FRONTEND_URL
+        sync: false
+
+  # ── Frontend (React + Vite) ───────────────────────────────────────────────
+  - type: static
+    name: text2sql-ui
+    buildCommand: cd frontend && npm ci && npm run build
+    staticPublishPath: frontend/dist
+    pullRequestPreviewsEnabled: false
+
+    envVars:
+      # Point the frontend at the backend API
+      # Replace with your actual Render API URL after first deploy
+      - key: VITE_API_URL
+        value: https://text2sql-api.onrender.com

@@ -26,6 +26,7 @@ import asyncio
 import logging
 import sqlite3
 import tempfile
+from contextlib import asynccontextmanager
 
 import pandas as pd
 
@@ -36,6 +37,7 @@ from typing import Optional, List
 
 from graph import run_query
 import session_manager as sm
+from startup import ensure_assets
 
 # ── Logging setup ──────────────────────────────────────────────────────────
 
@@ -48,10 +50,18 @@ logger = logging.getLogger("nl2sql.api")
 
 # ── App setup ──────────────────────────────────────────────────────────────
 
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Download large assets (DB + KB) before the server starts accepting requests."""
+    ensure_assets()
+    yield
+    # (teardown logic can go here if needed)
+
 app = FastAPI(
     title="NL2SQL API",
     description="Multi-agent Natural Language to SQL system powered by LangGraph",
     version="2.1.0",
+    lifespan=lifespan,
 )
 
 # CORS — read frontend URL from environment (set this in your deployment dashboard)
