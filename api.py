@@ -64,19 +64,20 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# CORS — read frontend URL from environment (set this in your deployment dashboard)
+# CORS — hardcode known frontend URLs + read FRONTEND_URL from env
 _frontend_url = os.getenv("FRONTEND_URL", "")
 _allowed_origins = [
     "http://localhost:5173",
     "http://localhost:3000",
+    "https://frontend-weld-beta-82.vercel.app",   # your Vercel frontend
 ]
-if _frontend_url:
+if _frontend_url and _frontend_url not in _allowed_origins:
     _allowed_origins.append(_frontend_url)
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_allowed_origins,
-    allow_methods=["GET", "POST"],
+    allow_methods=["GET", "POST", "DELETE"],
     allow_headers=["Content-Type", "Authorization"],
     allow_credentials=False,
 )
