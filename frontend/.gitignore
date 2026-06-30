@@ -27,3 +27,5 @@ dist-ssr
 # Local environment variables
 .env
 .env.*
+
+.vercel
