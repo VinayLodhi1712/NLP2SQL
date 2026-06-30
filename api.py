@@ -129,6 +129,7 @@ def _paginate_results(db_path: str, sql: str, page: int, page_size: int):
     """
     Execute SQL on a DB file and return paginated rows.
     Uses SQL-level LIMIT/OFFSET so we never load the full result into RAM.
+    NaN/Inf values are replaced with None so JSON serialisation never crashes.
     """
     bare_sql = sql.rstrip(";").strip()
     offset    = (page - 1) * page_size
@@ -141,6 +142,8 @@ def _paginate_results(db_path: str, sql: str, page: int, page_size: int):
         total_rows = conn.execute(count_sql).fetchone()[0]
         df         = pd.read_sql_query(page_sql, conn)
         columns    = df.columns.tolist()
+        # Replace NaN / Inf with None so FastAPI can JSON-serialise the response
+        df = df.where(pd.notnull(df), other=None)
         rows       = df.values.tolist()
         total_pages = max(1, -(-total_rows // page_size))   # ceiling div
         return columns, rows, total_rows, total_pages, None
@@ -149,6 +152,7 @@ def _paginate_results(db_path: str, sql: str, page: int, page_size: int):
         return [], [], 0, 1, str(e)
     finally:
         conn.close()
+
 
 
 def _build_response(
